@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+    <title>FORCE v6.1 Mobile</title>
+    
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/mountable@0.71.0/build/stlite.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script src="https://cdn.jsdelivr.net/npm/@stlite/mountable@0.71.0/build/stlite.js"></script>
+    <script>
+      stlite.mount(
+        {
+          requirements: ["pandas"], // Charge la bibliothèque Pandas dans le téléphone
+          entrypoint: "app.py",
+          files: {
+            "app.py": `
+import streamlit as st
+import pandas as pd
+import datetime
+import math
+
+# CONFIGURATION MOBILE
+st.set_page_config(page_title="FORCE v6.1", page_icon="⚡", layout="wide")
+
+# STYLE GRAPHIQUE COMPATIBLE SYSTEME (SANS INTERNET)
+st.markdown("""
+    <style>
+    .stApp { background-color: #F8FAFC; color: #0F172A; font-family: system-ui, -apple-system, sans-serif; }
+    div.stButton > button { background-color: #2563EB !important; color: white !important; font-weight: 700; border-radius: 8px; width: 100%; height: 3.2em; border: none; }
+    .stMetric { background-color: #FFFFFF; padding: 16px; border-radius: 12px; border: 1px solid #E2E8F0; }
+    div[data-testid="stMetricValue"] { color: #1E40AF !important; font-weight: 800; font-size: 1.8rem !important; }
+    .lift-container { background-color: #FFFFFF; padding: 12px; border-radius: 10px; margin-top: 8px; border-left: 4px solid #CBD5E1; }
+    .lift-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-size: 0.9rem; }
+    .lift-name { font-weight: 600; color: #475569; }
+    .lift-val { font-weight: 700; color: #0F172A; }
+    </style>
+""", unsafe_allow_html=True)
+
+def calcul_1rm(poids, reps, rpe):
+    facteur = reps + (10.0 - rpe)
+    return poids / (1.0278 - (0.0278 * facteur)) if facteur > 1 else poids
+
+def arrondi(v):
+    return round(float(v) / 2.5) * 2.5
+
+# SESSION STATE POUR PERSISTER LE FICHIER SIMON.CSV DANS LE TELEPHONE
+if 'data_csv' not  in st.session_state:
+    st.session_state.data_csv = None
+
+# PARAMÈTRES ATHLÈTE
+st.markdown("## ⚡ PARAMÈTRES ATHLÈTE")
+col_max1, col_max2, col_max3 = st.columns(3)
+max_s = col_max1.number_input("1RM Squat", value=140.0, step=2.5)
+max_b = col_max2.number_input("1RM Bench", value=100.0, step=2.5)
+max_d = col_max3.number_input("1RM Deadlift", value=180.0, step=2.5)
+
+st.divider()
+
+# BASE DE DONNÉES EMBARQUÉE
+fichier_uploade = st.file_uploader("Transférer 'simon.csv' dans le téléphone :", type=["csv"])
+if fichier_uploade:
+    try:
+        df_init = pd.read_csv(fichier_uploade, low_memory=False)
+        df_init.columns = [c.strip() for c in df_init.columns]
+        df_init = df_init[df_init['Event'] == 'SBD']
+        df_init['Date'] = pd.to_datetime(df_init['Date'], errors='coerce')
+        for col in ['Best3SquatKg', 'Best3BenchKg', 'Best3DeadliftKg', 'TotalKg']:
+            if col in df_init.columns:
+                df_init[col] = pd.to_numeric(df_init[col], errors='coerce')
+        st.session_state.data_csv = df_init.dropna(subset=['Date', 'TotalKg']).sort_values('Date')
+        st.success("✅ Fichier Simon.csv mémorisé en local !")
+    except:
+        st.error("Erreur de lecture du CSV.")
+
+st.divider()
+
+tab1, tab2, tab3, tab4, tab5 = st.tabs(["🎯 Top Sets", "📉 Back-Offs", "🧮 1RM", "📝 Indice", "📊 Projections"])
+
+with tab1:
+    st.markdown("### 🎯 Top Set")
+    mv = st.selectbox("Mouvement", ["Squat", "Bench", "Deadlift"])
+    ser = st.number_input("Nombre de sets", min_value=1, value=1)
+    max_ref = max_s if mv == "Squat" else max_b if mv == "Bench" else max_d
+    c1, c2 = st.columns(2)
+    p_wu = c1.number_input("Warm-up (kg)", value=max_ref*0.8, step=2.5)
+    r_wu = c2.slider("RPE Warm-up", 5.0, 10.0, 7.0, 0.5)
+    c3, c4 = st.columns(2)
+    rep_t = c3.number_input("Reps cibles", value=5, min_value=1)
+    rpe_t = c4.slider("RPE cible", 5.0, 10.0, 8.5, 0.5)
+    if st.button("🚀 Calculer"):
+        rm_j = calcul_1rm(p_wu, 1, r_wu)
+        perte = 1.0 - ((ser - 1) * 0.005)
+        perc = 1.0278 - (0.0278 * (rep_t + (10.0 - rpe_t)))
+        res = arrondi(rm_j * perc * perte)
+        st.metric("Poids conseillé", f"{res} kg")
+
+with tab2:
+    st.markdown("### 📉 Back-Offs")
+    c1, c2 = st.columns(2)
+    p_t = c1.number_input("Poids Top Set (kg)", value=120.0, step=2.5)
+    r_t = c2.slider("RPE réel", 5.0, 10.0, 9.0, 0.5)
+    c3, c4 = st.columns(2)
+    rep_b = c3.number_input("Reps Vol", value=5)
+    rpe_b = c4.slider("RPE Vol", 5.0, 10.0, 7.5, 0.5)
+    if st.button("📉 Calculer Volume"):
+        rm_j = calcul_1rm(p_t, 1, r_t)
+        perc = 1.0278 - (0.0278 * (rep_b + (10.0 - rpe_b)))
+        res = arrondi(rm_j * perc * 0.98)
+        st.metric("Charge Back-off", f"{res} kg")
+
+with tab3:
+    st.markdown("### 🧮 Estimateur 1RM")
+    p_c = st.number_input("Poids (kg)", value=100.0)
+    r_c = st.number_input("Répétitions", value=5)
+    rp_c = st.slider("RPE", 5.0, 10.0, 8.0, 0.5)
+    if st.button("🧮 Évaluer"):
+        rm = calcul_1rm(p_c, r_c, rp_c)
+        st.metric("1RM Théorique", f"{round(rm, 1)} kg")
+
+with tab4:
+    st.markdown("### 📝 Indice VBT")
+    mv_i = st.selectbox("Lift", ["Squat", "Bench", "Deadlift"], key="i_mv")
+    p_i = st.number_input("Poids (kg)", value=100.0, step=2.5, key="i_p")
+    r_i = st.number_input("Reps", value=5, key="i_r")
+    rp_i = st.slider("RPE", 5.0, 10.0, 8.0, 0.5, key="i_rp")
+    vit = st.number_input("Vitesse (m/s)", value=0.0, step=0.01)
+    if st.button("📊 Analyser"):
+        ref = max_s if mv_i == "Squat" else max_b if mv_i == "Bench" else max_d
+        rm = calcul_1rm(p_i, r_i, rp_i)
+        score = round((rm / ref) * 100 * (1.0 + (vit * 0.1) if vit > 0 else 1.0), 1)
+        st.metric("Indice de Séance", f"{score} pts")
+
+with tab5:
+    st.markdown("### 📊 Scénarios de Compétition")
+    if st.session_state.data_csv is None:
+        st.info("ℹ️ Veuillez d'abord charger votre fichier simon.csv au-dessus.")
+    else:
+        nom = st.text_input("Recherche Athlète (Simon) :")
+        if len(nom) >= 3:
+            f = st.session_state.data_csv[st.session_state.data_csv['Name'].str.lower().str.contains(nom.lower(), na=False)]
+            if not f.empty:
+                sel = st.selectbox("Sélectionner :", f['Name'].unique())
+                d_c = st.date_input("Date Match", datetime.date.today() + datetime.timedelta(days=90))
+                df_a = f[f['Name'] == sel].sort_values('Date')
+                jours = (d_c - df_a['Date'].iloc[-1].date()).days
+                if jours > 0:
+                    def log_g(t, j): return t * (45.0 * math.log(1.0 + (j / 45.0)))
+                    l_names = {'Squat': 'Best3SquatKg', 'Bench': 'Best3BenchKg', 'Deadlift': 'Best3DeadliftKg'}
+                    p_base, d_max = {}, {}
+                    for k, col in l_names.items():
+                        v, d = df_a[col].tolist(), df_a['Date'].tolist()
+                        d_max[k] = v[-1]
+                        prog = [(v[i]-v[i-1])/((d[i]-d[i-1]).days) for i in range(1, len(v)) if (d[i]-d[i-1]).days > 0]
+                        p_base[k] = sum(prog)/len(prog) if prog else 0.02
+                    
+                    real = {k: arrondi(d_max[k] + log_g(p_base[k], jours)) for k in l_names}
+                    pess = {k: arrondi(d_max[k] + log_g(p_base[k] * 0.6, jours)) for k in l_names}
+                    opti = {k: arrondi(d_max[k] + log_g(p_base[k] * 1.3, jours)) for k in l_names}
+                    
+                    sc1, sc2, sc3 = st.columns(3)
+                    for col, color, title, vals in [(sc1, "#EF4444", "🚨 Pessimiste", pess), (sc2, "#2563EB", "📊 Réaliste", real), (sc3, "#10B981", "🔥 Optimiste", opti)]:
+                        with col:
+                            st.metric(title, f"{sum(vals.values()):g} kg")
+                            st.markdown(f"""
+                            <div class="lift-container" style="border-left-color: {color};">
+                                <div class="lift-row"><span class="lift-name">Squat</span><span class="lift-val">{vals['Squat']} kg</span></div>
+                                <div class="lift-row"><span class="lift-name">Bench</span><span class="lift-val">{vals['Bench']} kg</span></div>
+                                <div class="lift-row"><span class="lift-name">Deadlift</span><span class="lift-val">{vals['Deadlift']} kg</span></div>
+                            </div>
+                            """, unsafe_allow_html=True)
+            else:
+                st.warning("Athlète introuvable.")
+`,
+          },
+        },
+        document.getElementById("root")
+      );
+    </script>
+  </body>
+</html>
